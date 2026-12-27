@@ -1,0 +1,71 @@
+name: Upload pilot QA
+on:
+  push:
+    branches: [knowhow/upload-recovery-pilot]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  implementation-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/checkout@v4
+        with:
+          ref: 678f8476e7e9f0f8369cc9713d93ad0f07f7a979
+          path: baseline-source
+      - run: pip install Django==4.2.3
+      - name: Reproduce missing-file defect on pinned baseline
+        run: |
+          cd baseline-source/app
+          python - <<'PYBASE'
+          import os
+          os.environ['DJANGO_SETTINGS_MODULE'] = 'hello_django.settings'
+          import django
+          django.setup()
+          from django.conf import settings
+          from django.test import Client
+          settings.ALLOWED_HOSTS = ['testserver']
+          result = Client(raise_request_exception=False).post('/upload')
+          assert result.status_code == 500, result.status_code
+          print('Baseline reproduced: missing upload returned HTTP 500')
+          PYBASE
+      - run: |
+          git rev-parse HEAD
+          cd app
+          python manage.py test upload -v 2
+  independent-browser-qa:
+    runs-on: ubuntu-latest
+    needs: implementation-tests
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install Django==4.2.3 playwright==1.51.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify exact candidate and launch isolated development app
+        run: |
+          git rev-parse HEAD
+          cd app
+          python manage.py runserver 127.0.0.1:8000 --noreload > /tmp/upload-server.log 2>&1 &
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8000/upload >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8000/upload >/dev/null
+      - name: Run browser acceptance checks
+        run: |
+          mkdir -p qa-evidence
+          git rev-parse HEAD > qa-evidence/head-sha.txt
+          python qa/upload_browser.py | tee qa-evidence/browser-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upload-pilot-evidence
+          path: qa-evidence/
