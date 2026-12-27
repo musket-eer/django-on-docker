@@ -9,7 +9,7 @@ url = "http://127.0.0.1:8000/upload"
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     page = browser.new_page(viewport={"width": 1280, "height": 800})
-    page.goto(url)
+    assert page.goto(url).status == 200
     expect(page.get_by_label("File", exact=True)).to_be_visible()
     page.screenshot(path=out / "01-upload-ready.png")
     # Native validation is deliberately bypassed to exercise the server guard.
@@ -19,6 +19,7 @@ with sync_playwright() as playwright:
     assert result.value.status == 400
     expect(page.get_by_role("alert")).to_have_text("Choose a non-empty file to upload.")
     expect(page.locator("#image-file")).to_have_attribute("aria-describedby", "upload-error")
+    expect(page.locator("#image-file")).to_have_attribute("aria-invalid", "true")
     page.screenshot(path=out / "02-missing-file-recovered.png")
     page.get_by_label("File", exact=True).set_input_files({"name": "empty.txt", "mimeType": "text/plain", "buffer": b""})
     with page.expect_navigation() as result:
